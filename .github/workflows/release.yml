@@ -1,0 +1,243 @@
+name: Release
+
+# 触发方式：
+#   1) 推送 v* 标签（如 v5.2.6）自动出包并发版；
+#   2) 手动 workflow_dispatch 运行，tag 留空时使用 app/build.gradle 里的 versionName。
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '发布版本号，例如 v5.2.6；留空则读取 app/build.gradle 的 versionName'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # AGP 7.2.2 + Gradle 7.6.6 使用 JDK 17 构建
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # Chaquopy 12.0.1 需要 Python 3.8~3.11，固定 3.10 避免 runner 默认 3.12 不兼容
+      - name: Set up Python 3.10
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      # app / quickjs / player / pyramid 的 compileSdk 为 33；
+      # pyramid 额外固定 buildToolsVersion 30.0.3，两者都必须安装
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: |
+            platform-tools
+            platforms;android-33
+            build-tools;32.0.0
+            build-tools;33.0.1
+            build-tools;30.0.3
+
+      - name: Accept Android SDK licenses
+        run: yes | sdkmanager --licenses > /dev/null
+
+      - name: Resolve release version
+        id: version
+        shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          VERSION="${INPUT_TAG:-}"
+          case "$REF_NAME" in
+            v*) [ -n "$VERSION" ] || VERSION="$REF_NAME" ;;
+          esac
+          if [ -z "$VERSION" ]; then
+            VERSION=$(sed -nE "s/^[[:space:]]*versionName[[:space:]]+['\"]([^'\"]+)['\"].*/\1/p" app/build.gradle | head -n1 || true)
+          fi
+          if [ -z "$VERSION" ]; then
+            echo "::error::无法确定发布版本号：请推送 v* 标签，或在 workflow_dispatch 中填写 tag。"
+            exit 1
+          fi
+          echo "value=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Release version: $VERSION"
+
+      # 把只适用于本机 Windows 的配置调整为 GitHub runner 可用，并注入签名配置
+      - name: Adapt build for GitHub runners
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.value }}
+          VERSION_CODE: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+
+          # 1) pyramid 中 Chaquopy 的 buildPython 写死了 Windows 路径，改为 runner 上的 python3
+          python3 - <<'PY'
+          import pathlib
+          import re
+
+          path = pathlib.Path("pyramid/build.gradle")
+          text = path.read_text(encoding="utf-8")
+          updated, count = re.subn(r'buildPython\(\s*"[^"]*"\s*\)', 'buildPython("python3")', text)
+          if count == 0:
+              raise SystemExit("pyramid/build.gradle 中未找到 buildPython 配置，构建脚本可能已变更")
+          path.write_text(updated, encoding="utf-8")
+          print("buildPython -> python3")
+          PY
+
+          # 2) 版本号 / 版本码跟随发布标签
+          sed -i -E "s|versionName[[:space:]]+'[^']*'|versionName '${VERSION}'|" app/build.gradle
+          sed -i -E "s|versionCode[[:space:]]+[0-9]+|versionCode ${VERSION_CODE}|" app/build.gradle
+          grep -nE "version(Name|Code)" app/build.gradle | head -n 5
+
+          # 3) 提升构建内存（6 个 flavor 均开启 R8，默认 2g 容易 OOM）
+          if grep -q '^org\.gradle\.jvmargs=' gradle.properties; then
+            sed -i -E 's|^org\.gradle\.jvmargs=.*|org.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g|' gradle.properties
+          else
+            echo 'org.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g' >> gradle.properties
+          fi
+          grep -n '^org.gradle.jvmargs' gradle.properties
+
+          # 4) 注入签名配置：凭据通过 gradle.properties（CI 临时工作区）或环境变量读取
+          python3 - <<'PY'
+          import pathlib
+
+          path = pathlib.Path("app/build.gradle")
+          text = path.read_text(encoding="utf-8")
+          if "signingConfigs" in text:
+              raise SystemExit("app/build.gradle 已存在 signingConfigs，请先确认现有签名配置")
+
+          anchor = "    packagingOptions {"
+          if anchor not in text:
+              raise SystemExit("app/build.gradle 中未找到 packagingOptions 锚点")
+
+          block = (
+              "    signingConfigs {\n"
+              "        ci {\n"
+              '            storeFile project.file(project.findProperty("RELEASE_STORE_FILE") ?: "release.jks")\n'
+              '            storePassword project.findProperty("RELEASE_STORE_PASSWORD")\n'
+              '            keyAlias project.findProperty("RELEASE_KEY_ALIAS")\n'
+              '            keyPassword project.findProperty("RELEASE_KEY_PASSWORD")\n'
+              "            v1SigningEnabled true\n"
+              "            v2SigningEnabled true\n"
+              "        }\n"
+              "    }\n\n"
+          )
+          text = text.replace(anchor, block + anchor, 1)
+
+          release_type = "        release {\n            minifyEnabled true\n        }"
+          if release_type not in text:
+              raise SystemExit("app/build.gradle 中未找到 release 构建类型")
+          text = text.replace(
+              release_type,
+              "        release {\n            minifyEnabled true\n            signingConfig signingConfigs.ci\n        }",
+              1,
+          )
+          path.write_text(text, encoding="utf-8")
+          print("release signingConfig injected")
+          PY
+
+      - name: Prepare signing keystore
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -n "${KEYSTORE_BASE64:-}" ]; then
+            printf '%s' "$KEYSTORE_BASE64" | base64 -d > app/release.jks
+            STORE_PASSWORD="${KEYSTORE_PASSWORD:?缺少 Secret RELEASE_KEYSTORE_PASSWORD}"
+            STORE_ALIAS="${KEY_ALIAS:?缺少 Secret RELEASE_KEY_ALIAS}"
+            STORE_KEY_PASSWORD="${KEY_PASSWORD:?缺少 Secret RELEASE_KEY_PASSWORD}"
+            echo "::notice::使用仓库 Secrets 中的发布证书签名"
+          else
+            cp .github/workflows/TVBoxOSC.jks app/release.jks
+            STORE_PASSWORD="TVBoxOSC"
+            STORE_ALIAS="tvboxosc"
+            STORE_KEY_PASSWORD="TVBoxOSC"
+            echo "::warning::未配置 RELEASE_KEYSTORE_BASE64，回退使用仓库内公开的 TVBoxOSC.jks；该证书口令公开，仅适合测试分发"
+          fi
+          {
+            echo "RELEASE_STORE_FILE=release.jks"
+            echo "RELEASE_STORE_PASSWORD=${STORE_PASSWORD}"
+            echo "RELEASE_KEY_ALIAS=${STORE_ALIAS}"
+            echo "RELEASE_KEY_PASSWORD=${STORE_KEY_PASSWORD}"
+          } >> gradle.properties
+          ls -l app/release.jks
+
+      - name: Build release APKs
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          ./gradlew assembleRelease --build-cache --parallel --stacktrace
+
+      - name: Collect and verify APKs
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.value }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          mkdir -p dist
+          apks=(app/build/outputs/apk/*/release/*.apk)
+          if [ ${#apks[@]} -eq 0 ]; then
+            echo "::error::未找到任何 release APK（app/build/outputs/apk/*/release/）"
+            exit 1
+          fi
+          APKSIGNER="$ANDROID_HOME/build-tools/33.0.1/apksigner"
+          for apk in "${apks[@]}"; do
+            flavor="$(basename "$(dirname "$(dirname "$apk")")")"
+            name="TVBox-${VERSION}-${flavor}.apk"
+            cp "$apk" "dist/$name"
+            if "$APKSIGNER" verify "dist/$name" > /dev/null 2>&1; then
+              echo "signed: $name"
+            else
+              echo "::error::$name 未通过签名校验，请检查签名配置"
+              exit 1
+            fi
+          done
+          ls -lh dist
+
+      - name: Upload APK artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: TVBox-${{ steps.version.outputs.value }}
+          path: dist/*.apk
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.tag != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.value }}
+          name: ${{ steps.version.outputs.value }}
+          target_commitish: ${{ github.sha }}
+          files: dist/*.apk
+          generate_release_notes: true
+          fail_on_unmatched_files: true
