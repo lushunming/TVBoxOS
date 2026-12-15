@@ -129,7 +129,15 @@ jobs:
           fi
           grep -n '^org.gradle.jvmargs' gradle.properties
 
-          # 4) 注入签名配置：凭据通过 gradle.properties（CI 临时工作区）或环境变量读取
+          # 4) 仓库不包含 local.properties（本地被 .gitignore 忽略），
+          #    但 Chaquopy 插件在配置 :pyramid 时会读写它，缺失会导致
+          #    "local.properties (No such file or directory)" 配置失败。
+          if [ ! -f local.properties ]; then
+            printf 'sdk.dir=%s\n' "${ANDROID_HOME:-${ANDROID_SDK_ROOT:?未设置 ANDROID_HOME/ANDROID_SDK_ROOT}}" > local.properties
+          fi
+          cat local.properties
+
+          # 5) 注入签名配置：凭据通过 gradle.properties（CI 临时工作区）或环境变量读取
           python3 - <<'PY'
           import pathlib
 
