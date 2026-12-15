@@ -53,6 +53,10 @@ jobs:
       # 注意：setup-android 的 packages 输入只按空格切分，多行会被当成一个包名，故改用 sdkmanager 显式安装。
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          # 该 action 默认 packages 为 'tools platform-tools'，新版 SDK 仓库已移除 'tools'，
+          # 保留默认值会报 "Failed to find package 'tools'"，因此显式只装 platform-tools。
+          packages: 'platform-tools'
 
       - name: Install Android SDK packages
         shell: bash
