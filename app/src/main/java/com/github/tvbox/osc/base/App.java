@@ -1,8 +1,17 @@
 package com.github.tvbox.osc.base;
 
+import static com.github.tvbox.osc.player.thirdparty.RemoteTVBox.post;
+
+
+
 import android.app.Activity;
+import android.os.Build;
+import android.util.Log;
+import android.widget.Toast;
+
 import androidx.multidex.MultiDexApplication;
 
+import com.github.catvod.spider.LuProxyNative;
 import com.github.tvbox.osc.bean.VodInfo;
 import com.github.tvbox.osc.callback.EmptyCallback;
 import com.github.tvbox.osc.callback.LoadingCallback;
@@ -40,12 +49,14 @@ public class App extends MultiDexApplication {
     public void onCreate() {
         super.onCreate();
         instance = this;
+
         initParams();
         // OKGo
         OkGoHelper.init(); //台标获取
         EpgUtil.init();
         // 初始化Web服务器
         ControlManager.init(this);
+        startLuProxy();
         //初始化数据库
         AppDataManager.init();
         LoadSir.beginBuilder()
@@ -59,6 +70,37 @@ public class App extends MultiDexApplication {
         PlayerHelper.init();
         QuickJSLoader.init();
         FileUtils.cleanPlayerCache();
+    }
+
+
+    private void startLuProxy() {
+        if (!isMainProcess() || !LuProxyNative.isLoaded()) return;
+        Thread thread = new Thread(() -> {
+            try {
+                new LuProxyNative().StartServer();
+                Log.i("App", "start LuProxy 成功");
+                Toast.makeText(this, "LuProxy已启动", Toast.LENGTH_SHORT).show();
+            } catch (Throwable e) {
+                Log.e("App", "start LuProxy failed", e);
+            }
+        }, "LuProxy");
+        thread.setDaemon(true);
+        thread.start();
+    }
+    private boolean isMainProcess() {
+        String process = currentProcessName();
+        return process == null || process.equals(getBaseContext().getPackageName());
+    }
+
+    private String currentProcessName() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) return getProcessName();
+            Class<?> clz = Class.forName("android.app.ActivityThread");
+            Object thread = clz.getMethod("currentActivityThread").invoke(null);
+            return (String) clz.getMethod("getProcessName").invoke(thread);
+        } catch (Throwable e) {
+            return null;
+        }
     }
 
     private void initParams() {
