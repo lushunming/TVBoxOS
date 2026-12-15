@@ -60,8 +60,10 @@ jobs:
 
       - name: Install Android SDK packages
         shell: bash
+        # 不再执行 `yes | sdkmanager --licenses`：GitHub 默认 shell 是 `bash -eo pipefail`，
+        # sdkmanager 读完许可后 yes 收到 SIGPIPE 会以 1 退出，导致整个步骤失败；
+        # setup-android 默认已代接受 SDK 许可（accept-android-sdk-licenses: true）。
         run: |
-          yes | sdkmanager --licenses > /dev/null
           sdkmanager --install \
             "platform-tools" \
             "platforms;android-33" \
@@ -117,7 +119,7 @@ jobs:
           # 2) 版本号 / 版本码跟随发布标签
           sed -i -E "s|versionName[[:space:]]+'[^']*'|versionName '${VERSION}'|" app/build.gradle
           sed -i -E "s|versionCode[[:space:]]+[0-9]+|versionCode ${VERSION_CODE}|" app/build.gradle
-          grep -nE "version(Name|Code)" app/build.gradle | head -n 5
+          grep -nE "version(Name|Code)" app/build.gradle | head -n 5 || true
 
           # 3) 提升构建内存（6 个 flavor 均开启 R8，默认 2g 容易 OOM）
           if grep -q '^org\.gradle\.jvmargs=' gradle.properties; then
