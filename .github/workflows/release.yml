@@ -49,19 +49,21 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       # app / quickjs / player / pyramid 的 compileSdk 为 33；
-      # pyramid 额外固定 buildToolsVersion 30.0.3，两者都必须安装
+      # pyramid 额外固定 buildToolsVersion 30.0.3，AGP 7.2.2 默认 build-tools 32.0.0，均需安装。
+      # 注意：setup-android 的 packages 输入只按空格切分，多行会被当成一个包名，故改用 sdkmanager 显式安装。
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
-        with:
-          packages: |
-            platform-tools
-            platforms;android-33
-            build-tools;32.0.0
-            build-tools;33.0.1
-            build-tools;30.0.3
 
-      - name: Accept Android SDK licenses
-        run: yes | sdkmanager --licenses > /dev/null
+      - name: Install Android SDK packages
+        shell: bash
+        run: |
+          yes | sdkmanager --licenses > /dev/null
+          sdkmanager --install \
+            "platform-tools" \
+            "platforms;android-33" \
+            "build-tools;32.0.0" \
+            "build-tools;33.0.1" \
+            "build-tools;30.0.3"
 
       - name: Resolve release version
         id: version
