@@ -93,12 +93,57 @@ jobs:
           echo "value=$VERSION" >> "$GITHUB_OUTPUT"
           echo "Release version: $VERSION"
 
-      # 把只适用于本机 Windows 的配置调整为 GitHub runner 可用，并注入签名配置
-      - name: Adapt build for GitHub runners
+      # 单一版本来源：app/build.gradle 的 versionCode/versionName。
+      # 之前 CI 会把 versionCode 强制改成 run_number，导致装到设备上的 versionCode
+      # 与 version.json 不一致：要么永远提示更新，要么永远不提示。
+      # 现在发布前直接校验，不一致就拦住。
+      - name: Check version consistency
         shell: bash
         env:
           VERSION: ${{ steps.version.outputs.value }}
-          VERSION_CODE: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          import os
+          import pathlib
+          import re
+          import sys
+
+          gradle = pathlib.Path("app/build.gradle").read_text(encoding="utf-8")
+          code_match = re.search(r"versionCode\s+(\d+)", gradle)
+          name_match = re.search(r"versionName\s+['\"]([^'\"]+)['\"]", gradle)
+          if not code_match or not name_match:
+              sys.exit("app/build.gradle 中未找到 versionCode/versionName")
+          code = int(code_match.group(1))
+          name = name_match.group(1)
+
+          meta = json.loads(pathlib.Path("version.json").read_text(encoding="utf-8"))
+          tag = os.environ.get("VERSION", "")
+          expected = tag[1:] if tag.startswith("v") else tag
+
+          errors = []
+          json_code = int(meta.get("versionCode", -1))
+          if json_code != code:
+              errors.append("versionCode 不一致：build.gradle=%d，version.json=%d" % (code, json_code))
+          if meta.get("versionName") != name:
+              errors.append("versionName 不一致：build.gradle=%s，version.json=%s" % (name, meta.get("versionName")))
+          if expected and expected != name:
+              errors.append("发布标签 %s 与 versionName %s 不匹配（请同步升级 build.gradle 与 version.json）" % (tag, name))
+          apk_url = str(meta.get("apkUrl", ""))
+          if name not in apk_url:
+              errors.append("version.json 的 apkUrl 未包含当前版本号 %s：%s" % (name, apk_url))
+
+          if errors:
+              for err in errors:
+                  print("::error::" + err)
+              sys.exit(1)
+          print("版本一致性校验通过：versionCode=%d versionName=%s tag=%s" % (code, name, tag or "-"))
+          PY
+
+      # 把只适用于本机 Windows 的配置调整为 GitHub runner 可用，并注入签名配置
+      - name: Adapt build for GitHub runners
+        shell: bash
         run: |
           set -euo pipefail
 
@@ -116,12 +161,7 @@ jobs:
           print("buildPython -> python3")
           PY
 
-          # 2) 版本号 / 版本码跟随发布标签
-          sed -i -E "s|versionName[[:space:]]+'[^']*'|versionName '${VERSION}'|" app/build.gradle
-          sed -i -E "s|versionCode[[:space:]]+[0-9]+|versionCode ${VERSION_CODE}|" app/build.gradle
-          grep -nE "version(Name|Code)" app/build.gradle | head -n 5 || true
-
-          # 3) 提升构建内存（6 个 flavor 均开启 R8，默认 2g 容易 OOM）
+          # 2) 提升构建内存（6 个 flavor 均开启 R8，默认 2g 容易 OOM）
           if grep -q '^org\.gradle\.jvmargs=' gradle.properties; then
             sed -i -E 's|^org\.gradle\.jvmargs=.*|org.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g|' gradle.properties
           else
@@ -129,7 +169,7 @@ jobs:
           fi
           grep -n '^org.gradle.jvmargs' gradle.properties
 
-          # 4) 仓库不包含 local.properties（本地被 .gitignore 忽略），
+          # 3) 仓库不包含 local.properties（本地被 .gitignore 忽略），
           #    但 Chaquopy 插件在配置 :pyramid 时会读写它，缺失会导致
           #    "local.properties (No such file or directory)" 配置失败。
           if [ ! -f local.properties ]; then
@@ -137,7 +177,7 @@ jobs:
           fi
           cat local.properties
 
-          # 5) 注入签名配置：凭据通过 gradle.properties（CI 临时工作区）或环境变量读取
+          # 4) 注入签名配置：凭据通过 gradle.properties（CI 临时工作区）读取
           python3 - <<'PY'
           import pathlib
 
