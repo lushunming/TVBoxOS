@@ -105,6 +105,7 @@ public class HomeActivity extends BaseActivity {
     private final Handler mHandler = new Handler();
     private long mExitTime = 0;
     private boolean eventBusRegistered = false;
+    private static boolean autoCheckDone = false;
     private final Runnable mRunnable = new Runnable() {
         @SuppressLint("SetTextI18n")
         @Override
@@ -671,6 +672,10 @@ public class HomeActivity extends BaseActivity {
         mHandler.removeCallbacks(refreshTopLayoutRunnable);
         mHandler.postDelayed(refreshTopLayoutRunnable, 450);
         mHandler.post(mRunnable);
+        if (!autoCheckDone) {
+            autoCheckDone = true;
+            UpdateManager.checkUpdate(HomeActivity.this, false);
+        }
     }
 
 
