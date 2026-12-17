@@ -177,43 +177,22 @@ jobs:
           fi
           cat local.properties
 
-          # 4) 注入签名配置：凭据通过 gradle.properties（CI 临时工作区）读取
+          # 4) 校验签名配置：app/build.gradle 已内置 signingConfigs.release（debug/release 共用），
+          #    证书路径与口令由 gradle.properties 中的 RELEASE_* 覆盖
           python3 - <<'PY'
           import pathlib
+          import sys
 
-          path = pathlib.Path("app/build.gradle")
-          text = path.read_text(encoding="utf-8")
-          if "signingConfigs" in text:
-              raise SystemExit("app/build.gradle 已存在 signingConfigs，请先确认现有签名配置")
-
-          anchor = "    packagingOptions {"
-          if anchor not in text:
-              raise SystemExit("app/build.gradle 中未找到 packagingOptions 锚点")
-
-          block = (
-              "    signingConfigs {\n"
-              "        ci {\n"
-              '            storeFile project.file(project.findProperty("RELEASE_STORE_FILE") ?: "release.jks")\n'
-              '            storePassword project.findProperty("RELEASE_STORE_PASSWORD")\n'
-              '            keyAlias project.findProperty("RELEASE_KEY_ALIAS")\n'
-              '            keyPassword project.findProperty("RELEASE_KEY_PASSWORD")\n'
-              "            v1SigningEnabled true\n"
-              "            v2SigningEnabled true\n"
-              "        }\n"
-              "    }\n\n"
-          )
-          text = text.replace(anchor, block + anchor, 1)
-
-          release_type = "        release {\n            minifyEnabled true\n        }"
-          if release_type not in text:
-              raise SystemExit("app/build.gradle 中未找到 release 构建类型")
-          text = text.replace(
-              release_type,
-              "        release {\n            minifyEnabled true\n            signingConfig signingConfigs.ci\n        }",
-              1,
-          )
-          path.write_text(text, encoding="utf-8")
-          print("release signingConfig injected")
+          text = pathlib.Path("app/build.gradle").read_text(encoding="utf-8")
+          missing = [
+              label for label, needle in (
+                  ("signingConfigs", "signingConfigs {"),
+                  ("release 绑定", "signingConfig signingConfigs.release"),
+              ) if needle not in text
+          ]
+          if missing:
+              sys.exit("app/build.gradle 签名配置异常：" + "、".join(missing))
+          print("signingConfigs.release 校验通过（debug/release 共用同一证书）")
           PY
 
       - name: Prepare signing keystore

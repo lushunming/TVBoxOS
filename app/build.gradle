@@ -6,14 +6,26 @@ android {
     defaultConfig {
         applicationId 'com.github.tvbox.osc.jun'
         targetSdkVersion 28
-        versionCode 102
-        versionName '1.0.2'
+        versionCode 103
+        versionName '1.0.3'
         multiDexEnabled true
         //设置room的Schema的位置
         javaCompileOptions {
             annotationProcessorOptions {
                 arguments = ["room.schemaLocation": "$projectDir/schemas".toString()]
             }
+        }
+    }
+
+    signingConfigs {
+        // debug 与 release 共用同一张证书：真机可直接用 debug 包验证发布包的升级/覆盖安装
+        release {
+            storeFile file(project.findProperty("RELEASE_STORE_FILE") ?: "../.github/workflows/TVBoxOSC.jks")
+            storePassword project.findProperty("RELEASE_STORE_PASSWORD") ?: "TVBoxOSC"
+            keyAlias project.findProperty("RELEASE_KEY_ALIAS") ?: "tvboxosc"
+            keyPassword project.findProperty("RELEASE_KEY_PASSWORD") ?: "TVBoxOSC"
+            v1SigningEnabled true
+            v2SigningEnabled true
         }
     }
 
@@ -99,9 +111,11 @@ android {
     buildTypes {
         debug {
             minifyEnabled false
+            signingConfig signingConfigs.release
         }
         release {
             minifyEnabled true
+            signingConfig signingConfigs.release
         }
     }
 
