@@ -36,6 +36,15 @@ import xyz.doikki.videoplayer.util.PlayerUtils;
 
 public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
 
+    /** 预加载缓冲：至少保持 20 秒，最多提前下载 120 秒。 */
+    public static final int PRELOAD_MIN_BUFFER_MS = 20_000;
+    public static final int PRELOAD_MAX_BUFFER_MS = 120_000;
+    /** 起播只需 1.5 秒缓冲，卡顿后恢复到 4 秒再继续。 */
+    public static final int PRELOAD_BUFFER_FOR_PLAYBACK_MS = 1_500;
+    public static final int PRELOAD_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS = 4_000;
+    /** 单个播放器最多占用 64 MB 缓冲，避免低内存盒子 OOM。 */
+    public static final int PRELOAD_TARGET_BUFFER_BYTES = 64 * 1024 * 1024;
+
     protected Context mAppContext;
     protected SimpleExoPlayer mInternalPlayer;
     protected MediaSource mMediaSource;
@@ -63,12 +72,7 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
     @Override
     public void initPlayer() {
         if (mLoadControl == null) {
-            mLoadControl = new DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(15_000, 30_000, 1_000, 3_000)
-                    .setTargetBufferBytes(32 * 1024 * 1024)
-                    .setPrioritizeTimeOverSizeThresholds(false)
-                    .setBackBuffer(0, false)
-                    .build();
+            mLoadControl = buildPreloadLoadControl();
         }
         mInternalPlayer = new SimpleExoPlayer.Builder(
                 mAppContext,
@@ -100,6 +104,22 @@ public class ExoMediaPlayer extends AbstractPlayer implements Player.Listener {
 
     public void setLoadControl(LoadControl loadControl) {
         mLoadControl = loadControl;
+    }
+
+    /**
+     * 播放缓冲预加载：提前下载更多内容，起播阈值保持较低，兼顾秒开和抗抖。
+     */
+    public static LoadControl buildPreloadLoadControl() {
+        return new DefaultLoadControl.Builder()
+                .setBufferDurationsMs(
+                        PRELOAD_MIN_BUFFER_MS,
+                        PRELOAD_MAX_BUFFER_MS,
+                        PRELOAD_BUFFER_FOR_PLAYBACK_MS,
+                        PRELOAD_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS)
+                .setTargetBufferBytes(PRELOAD_TARGET_BUFFER_BYTES)
+                .setPrioritizeTimeOverSizeThresholds(false)
+                .setBackBuffer(0, false)
+                .build();
     }
 
     @Override
