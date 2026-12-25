@@ -165,7 +165,11 @@ dependencies {
     implementation 'org.fourthline.cling:cling-core:2.1.2'
     implementation 'org.fourthline.cling:cling-support:2.1.2'
     // 调试用：仅 IDE 源码导航与断点，compileOnly 不会打包进 APK
-    compileOnly files('D:\\ideaProjects\\AndroidCatVodSpider\\build\\dist\\catvod-debug-classes.jar')
+    // 使用相对路径并仅在文件存在时添加，避免 Linux CI 上 Windows 绝对路径触发 URISyntaxException
+    def catvodDebugClasses = rootProject.file('../AndroidCatVodSpider/build/dist/catvod-debug-classes.jar')
+    if (catvodDebugClasses.exists()) {
+        compileOnly files(catvodDebugClasses)
+    }
     compileOnly 'javax.enterprise:cdi-api:1.2'
     compileOnly 'javax.inject:javax.inject:1'
     compileOnly 'javax.annotation:javax.annotation-api:1.3.2'
