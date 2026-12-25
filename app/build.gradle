@@ -6,8 +6,8 @@ android {
     defaultConfig {
         applicationId 'com.github.tvbox.osc.jun'
         targetSdkVersion 28
-        versionCode 104
-        versionName '1.0.4'
+        versionCode 105
+        versionName '1.0.5'
         multiDexEnabled true
         //设置room的Schema的位置
         javaCompileOptions {
@@ -112,10 +112,13 @@ android {
         debug {
             minifyEnabled false
             signingConfig signingConfigs.release
+            // 调试期优先加载 /sdcard/Download/catvod-debug.jar（由 AndroidCatVodSpider 生成）
+            buildConfigField "String", "SPIDER_DEBUG_JAR", '"Download/catvod-debug.jar"'
         }
         release {
             minifyEnabled true
             signingConfig signingConfigs.release
+            buildConfigField "String", "SPIDER_DEBUG_JAR", '""'
         }
     }
 
@@ -161,6 +164,8 @@ dependencies {
     implementation 'org.nanohttpd:nanohttpd:2.3.1'
     implementation 'org.fourthline.cling:cling-core:2.1.2'
     implementation 'org.fourthline.cling:cling-support:2.1.2'
+    // 调试用：仅 IDE 源码导航与断点，compileOnly 不会打包进 APK
+    compileOnly files('D:\\ideaProjects\\AndroidCatVodSpider\\build\\dist\\catvod-debug-classes.jar')
     compileOnly 'javax.enterprise:cdi-api:1.2'
     compileOnly 'javax.inject:javax.inject:1'
     compileOnly 'javax.annotation:javax.annotation-api:1.3.2'

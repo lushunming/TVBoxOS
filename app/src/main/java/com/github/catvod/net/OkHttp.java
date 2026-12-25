@@ -6,6 +6,7 @@ import com.github.tvbox.osc.util.SSL.SSLSocketFactoryCompat;
 import com.github.tvbox.osc.util.OkGoHelper;
 
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 
 import javax.net.ssl.SSLSocketFactory;
@@ -25,6 +26,9 @@ public class OkHttp {
     private static final long TIMEOUT = TimeUnit.SECONDS.toMillis(30);
     private static OkDns dns;
     private static OkHttpClient client;
+    // 按超时档位缓存派生客户端，避免每次请求都 newBuilder().build()
+    private static final Map<Long, OkHttpClient> TIMEOUT_CLIENTS = new ConcurrentHashMap<>();
+    private static final Map<Long, OkHttpClient> NO_REDIRECT_CLIENTS = new ConcurrentHashMap<>();
 
     public static synchronized OkDns dns() {
         if (dns == null) dns = new OkDns();
@@ -45,7 +49,11 @@ public class OkHttp {
     }
 
     public static OkHttpClient client(long timeout) {
-        return client().newBuilder().connectTimeout(timeout, TimeUnit.MILLISECONDS).readTimeout(timeout, TimeUnit.MILLISECONDS).writeTimeout(timeout, TimeUnit.MILLISECONDS).build();
+        OkHttpClient cached = TIMEOUT_CLIENTS.get(timeout);
+        if (cached != null) return cached;
+        OkHttpClient created = client().newBuilder().connectTimeout(timeout, TimeUnit.MILLISECONDS).readTimeout(timeout, TimeUnit.MILLISECONDS).writeTimeout(timeout, TimeUnit.MILLISECONDS).build();
+        OkHttpClient prev = TIMEOUT_CLIENTS.putIfAbsent(timeout, created);
+        return prev != null ? prev : created;
     }
 
     public static OkHttpClient noRedirect() {
@@ -53,18 +61,26 @@ public class OkHttp {
     }
 
     public static OkHttpClient noRedirect(long timeout) {
+        OkHttpClient cached = NO_REDIRECT_CLIENTS.get(timeout);
+        if (cached != null) return cached;
         OkHttpClient base = OkGoHelper.getNoRedirectClient();
         if (base == null) base = client();
-        return base.newBuilder().dns(dns()).connectTimeout(timeout, TimeUnit.MILLISECONDS).readTimeout(timeout, TimeUnit.MILLISECONDS).writeTimeout(timeout, TimeUnit.MILLISECONDS).followRedirects(false).followSslRedirects(false).build();
+        OkHttpClient created = base.newBuilder().dns(dns()).connectTimeout(timeout, TimeUnit.MILLISECONDS).readTimeout(timeout, TimeUnit.MILLISECONDS).writeTimeout(timeout, TimeUnit.MILLISECONDS).followRedirects(false).followSslRedirects(false).build();
+        OkHttpClient prev = NO_REDIRECT_CLIENTS.putIfAbsent(timeout, created);
+        return prev != null ? prev : created;
     }
 
     public static synchronized void reset() {
         client = null;
         dns = null;
+        TIMEOUT_CLIENTS.clear();
+        NO_REDIRECT_CLIENTS.clear();
     }
 
     public static synchronized void resetClient() {
         client = null;
+        TIMEOUT_CLIENTS.clear();
+        NO_REDIRECT_CLIENTS.clear();
     }
 
     public static OkHttpClient client(boolean redirect, long timeout) {

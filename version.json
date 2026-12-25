@@ -1,7 +1,7 @@
 {
-  "versionCode": 104,
-  "versionName": "1.0.4",
-  "updateMsg": "更新说明：\n1. 播放预加载",
-  "apkUrl": "https://github.com/lushunming/TVBoxOS/releases/download/v1.0.4/TVBox-v1.0.4-java.apk"
+  "versionCode": 105,
+  "versionName": "1.0.5",
+  "updateMsg": "更新说明：\n1. 性能优化",
+  "apkUrl": "https://github.com/lushunming/TVBoxOS/releases/download/v1.0.5/TVBox-v1.0.5-java.apk"
 
 }

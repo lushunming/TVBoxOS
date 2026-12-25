@@ -15,6 +15,7 @@ import com.google.gson.GsonBuilder;
 import com.google.gson.reflect.TypeToken;
 
 import com.orhanobut.hawk.Hawk;
+import java.lang.reflect.Type;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -44,8 +45,16 @@ public class RoomDataManger {
         }
     };
 
+    private static final Type VOD_INFO_TYPE = new TypeToken<VodInfo>() {
+    }.getType();
+
+    // Gson 线程安全，复用单例避免每次反序列化都重新构建
+    private static final Gson VOD_INFO_GSON = new GsonBuilder()
+            .addSerializationExclusionStrategy(vodInfoStrategy)
+            .create();
+
     private static Gson getVodInfoGson() {
-        return new GsonBuilder().addSerializationExclusionStrategy(vodInfoStrategy).create();
+        return VOD_INFO_GSON;
     }
 
     public static void insertVodRecord(String sourceKey, VodInfo vodInfo) {
@@ -60,7 +69,7 @@ public class RoomDataManger {
         record.sourceKey = sourceKey;
         record.vodId = vodInfo.id;
         record.updateTime = System.currentTimeMillis();
-        record.dataJson = getVodInfoGson().toJson(vodInfo);
+        record.dataJson = VOD_INFO_GSON.toJson(vodInfo);
         dao.insert(record);
     }
 
@@ -68,8 +77,7 @@ public class RoomDataManger {
         VodRecord record = AppDataManager.get().getVodRecordDao().getVodRecord(sourceKey, vodId);
         try {
             if (record != null && record.dataJson != null && !TextUtils.isEmpty(record.dataJson)) {
-                VodInfo vodInfo = getVodInfoGson().fromJson(record.dataJson, new TypeToken<VodInfo>() {
-                }.getType());
+                VodInfo vodInfo = VOD_INFO_GSON.fromJson(record.dataJson, VOD_INFO_TYPE);
                 if (vodInfo.name == null)
                     return null;
                 return vodInfo;
@@ -91,7 +99,9 @@ public class RoomDataManger {
         VodRecordDao dao = AppDataManager.get().getVodRecordDao();
         Integer index = Hawk.get(HawkConfig.HISTORY_NUM, 0);
         Integer hisNum = HistoryHelper.getHisNum(index);
-        List<VodRecord> recordList = dao.getAll(Integer.MAX_VALUE);
+        // 只取需要展示的条数，避免全表加载后再截断
+        int querySize = Math.max(limit, hisNum);
+        List<VodRecord> recordList = dao.getAll(querySize);
         List<VodInfo> vodInfoList = new ArrayList<>();
         boolean historyMerge = Hawk.get(HawkConfig.HISTORY_MERGE, false);
         Set<String> historyNames = historyMerge ? new HashSet<String>() : null;
@@ -100,8 +110,7 @@ public class RoomDataManger {
                 VodInfo info = null;
                 try {
                     if (record.dataJson != null && !TextUtils.isEmpty(record.dataJson)) {
-                        info = getVodInfoGson().fromJson(record.dataJson, new TypeToken<VodInfo>() {
-                        }.getType());
+                        info = VOD_INFO_GSON.fromJson(record.dataJson, VOD_INFO_TYPE);
                         info.sourceKey = record.sourceKey;
 //                        SourceBean sourceBean = ApiConfig.get().getSource(info.sourceKey);
                         if (info.name == null)
@@ -133,8 +142,7 @@ public class RoomDataManger {
                 continue;
             }
             try {
-                VodInfo history = getVodInfoGson().fromJson(record.dataJson, new TypeToken<VodInfo>() {
-                }.getType());
+                VodInfo history = VOD_INFO_GSON.fromJson(record.dataJson, VOD_INFO_TYPE);
                 if (TextUtils.equals(name, getVodRecordName(history))) {
                     dao.delete(record);
                 }

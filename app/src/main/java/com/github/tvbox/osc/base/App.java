@@ -53,10 +53,6 @@ public class App extends MultiDexApplication {
         initParams();
         // OKGo
         OkGoHelper.init(); //台标获取
-        EpgUtil.init();
-        // 初始化Web服务器
-        ControlManager.init(this);
-        startLuProxy();
         //初始化数据库
         AppDataManager.init();
         LoadSir.beginBuilder()
@@ -67,9 +63,30 @@ public class App extends MultiDexApplication {
                 .setSupportDP(false)
                 .setSupportSP(false)
                 .setSupportSubunits(Subunits.MM);
-        PlayerHelper.init();
-        QuickJSLoader.init();
-        FileUtils.cleanPlayerCache();
+        startLuProxy();
+        // 非首屏必需的重初始化放到后台线程，减少冷启动阻塞
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    EpgUtil.init();
+                } catch (Throwable th) {
+                    th.printStackTrace();
+                }
+                try {
+                    ControlManager.init(App.this);
+                } catch (Throwable th) {
+                    th.printStackTrace();
+                }
+                try {
+                    PlayerHelper.init();
+                    QuickJSLoader.init();
+                    FileUtils.cleanPlayerCache();
+                } catch (Throwable th) {
+                    th.printStackTrace();
+                }
+            }
+        }, "app-bg-init").start();
     }
 
 

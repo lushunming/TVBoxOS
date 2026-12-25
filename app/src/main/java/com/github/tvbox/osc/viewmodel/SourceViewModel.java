@@ -59,6 +59,7 @@ import java.net.URLDecoder;
 import java.net.URLEncoder;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.Collections;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -111,16 +112,43 @@ public class SourceViewModel extends ViewModel {
         gson=new Gson();
     }
 
-    public static final ExecutorService spThreadPool = Executors.newSingleThreadExecutor();
+    // 多线程池并行处理不同源的爬虫请求（同源串行由 spiderLocks 保证）
+    public static final ExecutorService spThreadPool = Executors.newFixedThreadPool(8);
     private static final ExecutorService httpPrepareThreadPool = Executors.newFixedThreadPool(3);
+    // 单次爬虫调用共享池，避免每个请求都新建线程；超时后 cancel(true) 释放任务
+    private static final ExecutorService spiderCallPool = Executors.newCachedThreadPool();
+    private static final ConcurrentHashMap<String, Object> spiderLocks = new ConcurrentHashMap<>();
 
-    //homeContent缓存，最多存储5个sourceKey的AbsSortXml对象
-    private static final Map<String, AbsSortXml> sortCache = new LinkedHashMap<String, AbsSortXml>(5, 0.75f, true) {
-        @Override
-        protected boolean removeEldestEntry(Entry<String, AbsSortXml> eldest) {
-            return size() > 5;
+    private static Object spiderLock(String key) {
+        if (key == null) key = "";
+        Object lock = spiderLocks.get(key);
+        if (lock == null) {
+            Object created = new Object();
+            Object prev = spiderLocks.putIfAbsent(key, created);
+            lock = prev != null ? prev : created;
         }
-    };
+        return lock;
+    }
+
+    private static final XStream XML_XSTREAM = createXStream(AbsXml.class);
+    private static final XStream SORT_XSTREAM = createXStream(AbsSortXml.class);
+
+    private static XStream createXStream(Class<?> clazz) {
+        XStream xstream = new XStream(new DomDriver());
+        xstream.autodetectAnnotations(true);
+        xstream.processAnnotations(clazz);
+        xstream.ignoreUnknownElements();
+        return xstream;
+    }
+
+    //homeContent缓存，最多存储5个sourceKey的AbsSortXml对象（线程安全包装）
+    private static final Map<String, AbsSortXml> sortCache = Collections.synchronizedMap(
+            new LinkedHashMap<String, AbsSortXml>(16, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, AbsSortXml> eldest) {
+                    return size() > 5;
+                }
+            });
 
     private static void cacheSort(String sourceKey, AbsSortXml sortXml) {
         attachSortSource(sourceKey, sortXml);
@@ -273,14 +301,16 @@ public class SourceViewModel extends ViewModel {
             Runnable waitResponse = new Runnable() {
                 @Override
                 public void run() {
-                    ExecutorService executor = Executors.newSingleThreadExecutor();
+                    ExecutorService executor = spiderCallPool;
                     Future<String> future = executor.submit(new Callable<String>() {
                         @Override
                         public String call() throws Exception {
-                            Spider sp = ApiConfig.get().getCSP(sourceBean);
-                            String json = sp.homeContent(true);
-//                            LOG.i("echo--getSort :" + json);
-                            return json;
+                            synchronized (spiderLock(sourceBean.getKey())) {
+                                Spider sp = ApiConfig.get().getCSP(sourceBean);
+                                String json = sp.homeContent(true);
+//                                LOG.i("echo--getSort :" + json);
+                                return json;
+                            }
                         }
                     });
                     String sortJson = null;
@@ -320,11 +350,6 @@ public class SourceViewModel extends ViewModel {
                             }
                         } else {
                             postSortResult(sourceKey, null);
-                        }
-                        try {
-                            executor.shutdown();
-                        } catch (Throwable th) {
-                            th.printStackTrace();
                         }
                     }
                 }
@@ -491,13 +516,15 @@ public class SourceViewModel extends ViewModel {
             spThreadPool.execute(new Runnable() {
                 @Override
                 public void run() {
-                    ExecutorService executor = Executors.newSingleThreadExecutor();
+                    ExecutorService executor = spiderCallPool;
                     Future<String> future = executor.submit(new Callable<String>() {
                         @Override
                         public String call() throws Exception {
-                            Spider sp = ApiConfig.get().getCSP(homeSourceBean);
-                            syncDoubanHistory(homeSourceBean, sortData.id, page);
-                            return sp.categoryContent(sortData.id, page + "", true, sortData.filterSelect);
+                            synchronized (spiderLock(homeSourceBean.getKey())) {
+                                Spider sp = ApiConfig.get().getCSP(homeSourceBean);
+                                syncDoubanHistory(homeSourceBean, sortData.id, page);
+                                return sp.categoryContent(sortData.id, page + "", true, sortData.filterSelect);
+                            }
                         }
                     });
                     String json = null;
@@ -513,7 +540,6 @@ public class SourceViewModel extends ViewModel {
                         LOG.i("echo--getList-error--" + homeSourceBean.getKey() + "--" + e.getClass().getSimpleName() + "--" + (cause != null ? cause.getClass().getSimpleName() + ":" + cause.getMessage() : e.getMessage()));
                         e.printStackTrace();
                     } finally {
-                        executor.shutdown();
                         if (json != null) {
                             json(listResult, json,homeSourceBean.getKey());
                         } else {
@@ -630,13 +656,15 @@ public class SourceViewModel extends ViewModel {
             spThreadPool.execute(new Runnable() {
                 @Override
                 public void run() {
-                    ExecutorService executor = Executors.newSingleThreadExecutor();
+                    ExecutorService executor = spiderCallPool;
                     Future<String> future = executor.submit(new Callable<String>() {
                         @Override
                         public String call() throws Exception {
-                            Spider sp = ApiConfig.get().getCSP(sourceBean);
-                            syncDoubanHistory(sourceBean, id, 1);
-                            return sp.categoryContent(id, "1", true, new HashMap<String, String>());
+                            synchronized (spiderLock(sourceBean.getKey())) {
+                                Spider sp = ApiConfig.get().getCSP(sourceBean);
+                                syncDoubanHistory(sourceBean, id, 1);
+                                return sp.categoryContent(id, "1", true, new HashMap<String, String>());
+                            }
                         }
                     });
                     String json = null;
@@ -646,7 +674,6 @@ public class SourceViewModel extends ViewModel {
                     } catch (Throwable ignored) {
                         future.cancel(true);
                     } finally {
-                        executor.shutdown();
                         if (json != null) {
                             json(listResult, json, sourceBean.getKey());
                         } else {
@@ -723,14 +750,16 @@ public class SourceViewModel extends ViewModel {
             Runnable waitResponse = new Runnable() {
                 @Override
                 public void run() {
-                    ExecutorService executor = Executors.newSingleThreadExecutor();
+                    ExecutorService executor = spiderCallPool;
                     Future<String> future = executor.submit(new Callable<String>() {
                         @Override
                         public String call() throws Exception {
-                            Spider sp = ApiConfig.get().getCSP(sourceBean);
-                            String json = sp.homeVideoContent();
-//                            LOG.i("echo--getHomeRecList :" + json);
-                            return json;
+                            synchronized (spiderLock(sourceBean.getKey())) {
+                                Spider sp = ApiConfig.get().getCSP(sourceBean);
+                                String json = sp.homeVideoContent();
+//                                LOG.i("echo--getHomeRecList :" + json);
+                                return json;
+                            }
                         }
                     });
                     String sortJson = null;
@@ -751,11 +780,6 @@ public class SourceViewModel extends ViewModel {
                             }
                         } else {
                             callback.done(null);
-                        }
-                        try {
-                            executor.shutdown();
-                        } catch (Throwable th) {
-                            th.printStackTrace();
                         }
                     }
                 }
@@ -838,19 +862,21 @@ public class SourceViewModel extends ViewModel {
             spThreadPool.execute(new Runnable() {
                 @Override
                 public void run() {
-                    ExecutorService executor = Executors.newSingleThreadExecutor();
+                    ExecutorService executor = spiderCallPool;
                     Future<String> future = executor.submit(new Callable<String>() {
                         @Override
                         public String call() {
-                            Spider sp = ApiConfig.get().getCSP(sourceBean);
-                            List<String> ids = new ArrayList<>();
-                            ids.add(id);
-                            try {
-//                                LOG.i("echo--getDetail--id: " + id);
-                                return sp.detailContent(ids);
-                            } catch (Exception e) {
-                                LOG.i("echo--getDetail--error: " + e.getMessage());
-                                return "";
+                            synchronized (spiderLock(sourceBean.getKey())) {
+                                Spider sp = ApiConfig.get().getCSP(sourceBean);
+                                List<String> ids = new ArrayList<>();
+                                ids.add(id);
+                                try {
+//                                    LOG.i("echo--getDetail--id: " + id);
+                                    return sp.detailContent(ids);
+                                } catch (Exception e) {
+                                    LOG.i("echo--getDetail--error: " + e.getMessage());
+                                    return "";
+                                }
                             }
                         }
                     });
@@ -866,7 +892,6 @@ public class SourceViewModel extends ViewModel {
                         LOG.i("echo--getDetail--error: " + e.getMessage());
                     } finally {
                         json(detailResult, json, sourceBean.getKey());
-                        executor.shutdown();
                     }
                 }
             });
@@ -966,7 +991,10 @@ public class SourceViewModel extends ViewModel {
         if (type == 3) {
             try {
                 Spider sp = ApiConfig.get().getCSP(sourceBean);
-                String search = sp.searchContent(wd, false);
+                String search;
+                synchronized (spiderLock(sourceBean.getKey())) {
+                    search = sp.searchContent(wd, false);
+                }
 //                LOG.i("echo--searchContent--result:" + search);
                 if(!TextUtils.isEmpty(search)){
                     json(result, search, sourceBean.getKey(), searchToken);
@@ -1078,7 +1106,11 @@ public class SourceViewModel extends ViewModel {
         if (type == 3) {
             try {
                 Spider sp = ApiConfig.get().getCSP(sourceBean);
-                json(quickSearchResult, sp.searchContent(wd, true), sourceBean.getKey(), searchToken);
+                String quickSearchResultJson;
+                synchronized (spiderLock(sourceBean.getKey())) {
+                    quickSearchResultJson = sp.searchContent(wd, true);
+                }
+                json(quickSearchResult, quickSearchResultJson, sourceBean.getKey(), searchToken);
             } catch (Throwable th) {
                 th.printStackTrace();
                 postEmptySearchResult(quickSearchResult, sourceBean.getKey(), searchToken);
@@ -1177,18 +1209,20 @@ public class SourceViewModel extends ViewModel {
             spThreadPool.execute(new Runnable() {
                 @Override
                 public void run() {
-                    ExecutorService executor = Executors.newSingleThreadExecutor();
+                    ExecutorService executor = spiderCallPool;
                     Future<String> future = executor.submit(new Callable<String>() {
                         @Override
                         public String call() throws Exception {
-                            Spider sp = ApiConfig.get().getCSP(sourceBean);
-                            if (TextUtils.isEmpty(requestUrl)) return "";
-                            try {
-                                LOG.i("echo--getPlay--id: " + requestUrl);
-                                return sp.playerContent(playFlag, requestUrl, ApiConfig.get().getVipParseFlags());
-                            } catch (Exception e) {
-                                LOG.i("echo--getPlay--error: " + e.getMessage());
-                                return "";
+                            synchronized (spiderLock(sourceBean.getKey())) {
+                                Spider sp = ApiConfig.get().getCSP(sourceBean);
+                                if (TextUtils.isEmpty(requestUrl)) return "";
+                                try {
+                                    LOG.i("echo--getPlay--id: " + requestUrl);
+                                    return sp.playerContent(playFlag, requestUrl, ApiConfig.get().getVipParseFlags());
+                                } catch (Exception e) {
+                                    LOG.i("echo--getPlay--error: " + e.getMessage());
+                                    return "";
+                                }
                             }
                         }
                     });
@@ -1222,8 +1256,6 @@ public class SourceViewModel extends ViewModel {
                         // 捕获其他异常
                         LOG.i("echo--getPlay--error: " + e.getMessage());
                         postPlayResult(requestSeq, null);
-                    } finally {
-                        executor.shutdown();
                     }
                 }
             });
@@ -1610,11 +1642,7 @@ public class SourceViewModel extends ViewModel {
 
     private AbsSortXml sortXml(MutableLiveData<AbsSortXml> result, String xml) {
         try {
-            XStream xstream = new XStream(new DomDriver());//创建Xstram对象
-            xstream.autodetectAnnotations(true);
-            xstream.processAnnotations(AbsSortXml.class);
-            xstream.ignoreUnknownElements();
-            AbsSortXml data = (AbsSortXml) xstream.fromXML(xml);
+            AbsSortXml data = (AbsSortXml) SORT_XSTREAM.fromXML(xml);
             for (MovieSort.SortData sort : data.classes.sortList) {
                 if (sort.filters == null) {
                     sort.filters = new ArrayList<>();
@@ -1873,17 +1901,13 @@ public class SourceViewModel extends ViewModel {
 
     private AbsXml xml(MutableLiveData<AbsXml> result, String xml, String sourceKey, String searchToken) {
         try {
-            XStream xstream = new XStream(new DomDriver());//创建Xstram对象
-            xstream.autodetectAnnotations(true);
-            xstream.processAnnotations(AbsXml.class);
-            xstream.ignoreUnknownElements();
             if (xml.contains("<year></year>")) {
                 xml = xml.replace("<year></year>", "<year>0</year>");
             }
             if (xml.contains("<state></state>")) {
                 xml = xml.replace("<state></state>", "<state>0</state>");
             }
-            AbsXml data = (AbsXml) xstream.fromXML(xml);
+            AbsXml data = (AbsXml) XML_XSTREAM.fromXML(xml);
             absXml(data, sourceKey, searchToken);
             if (searchResult == result) {
                 EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_SEARCH_RESULT, data));
