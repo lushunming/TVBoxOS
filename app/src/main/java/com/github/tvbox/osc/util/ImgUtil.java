@@ -9,6 +9,7 @@ import android.graphics.RectF;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
 import android.text.TextUtils;
+import android.util.LruCache;
 import android.widget.ImageView;
 
 import androidx.annotation.Nullable;
@@ -43,7 +44,8 @@ import java.util.Random;
 import me.jessyan.autosize.utils.AutoSizeUtils;
 
 public class ImgUtil {
-    private static final Map<String, Drawable> drawableCache = new HashMap<>();
+    private static final LruCache<String, Drawable> drawableCache = new LruCache<>(64);
+    private static final Gson GSON = new Gson();
     public static int defaultWidth = 244;
     public static int defaultHeight = 320;
 
@@ -95,9 +97,23 @@ public class ImgUtil {
     }
 
     public static Bitmap decodeBase64ToBitmap(String base64Str) {
-        String base64Data = base64Str.substring(base64Str.indexOf(",") + 1);
+        if (TextUtils.isEmpty(base64Str)) return null;
+        int comma = base64Str.indexOf(",");
+        String base64Data = comma >= 0 ? base64Str.substring(comma + 1) : base64Str;
         byte[] decodedBytes = android.util.Base64.decode(base64Data, android.util.Base64.DEFAULT);
-        return BitmapFactory.decodeByteArray(decodedBytes, 0, decodedBytes.length);
+        // 先读边界信息再降采样，避免直接解码原图导致大图 OOM/掉帧
+        BitmapFactory.Options bounds = new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        BitmapFactory.decodeByteArray(decodedBytes, 0, decodedBytes.length, bounds);
+        int maxSize = Math.max(defaultWidth, defaultHeight) * 2;
+        int sampleSize = 1;
+        while (bounds.outWidth / sampleSize > maxSize || bounds.outHeight / sampleSize > maxSize) {
+            sampleSize *= 2;
+        }
+        BitmapFactory.Options opts = new BitmapFactory.Options();
+        opts.inSampleSize = sampleSize;
+        opts.inPreferredConfig = Bitmap.Config.RGB_565;
+        return BitmapFactory.decodeByteArray(decodedBytes, 0, decodedBytes.length, opts);
     }
 
     public static void load(String url, ImageView view, int roundingRadius) {
@@ -192,7 +208,8 @@ public class ImgUtil {
         if (cornerRadius <= 0) cornerRadius = 1;
         String key = text + "_" + width + "x" + height + "_" + (int) cornerRadius;
         text = text.substring(0, 1);
-        if (drawableCache.containsKey(key)) return drawableCache.get(key);
+        Drawable cached = drawableCache.get(key);
+        if (cached != null) return cached;
         int randomColor = getRandomColor();
         Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(bitmap);
@@ -218,7 +235,8 @@ public class ImgUtil {
         if (height <= 0) height = 240;
         if (cornerRadius <= 0) cornerRadius = 1;
         String key = "placeholder_" + width + "x" + height + "_" + (int) cornerRadius;
-        if (drawableCache.containsKey(key)) return drawableCache.get(key);
+        Drawable cached = drawableCache.get(key);
+        if (cached != null) return cached;
 
         Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(bitmap);
@@ -236,7 +254,7 @@ public class ImgUtil {
     }
 
     public static void clearCache() {
-        drawableCache.clear();
+        drawableCache.evictAll();
     }
 
     public static void clearMemoryCache() {
@@ -272,7 +290,7 @@ public class ImgUtil {
         Map<String, String> headers = new HashMap<>();
         if (!TextUtils.isEmpty(header)) {
             try {
-                JsonObject jsonInfo = new Gson().fromJson(header, JsonObject.class);
+                JsonObject jsonInfo = GSON.fromJson(header, JsonObject.class);
                 for (String key : jsonInfo.keySet()) {
                     putHeader(headers, key, jsonInfo.get(key).getAsString());
                 }
@@ -328,7 +346,7 @@ public class ImgUtil {
 
             @Override
             public boolean onResourceReady(Bitmap resource, Object model, Target<Bitmap> target, DataSource dataSource, boolean isFirstResource) {
-                view.setScaleType(scaleType);
+                if (view.getScaleType() != scaleType) view.setScaleType(scaleType);
                 return false;
             }
         };

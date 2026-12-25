@@ -1264,7 +1264,7 @@ public class DetailActivity extends BaseActivity {
         }
 
         stopDetailFallbackSearchExecutor();
-        detailFallbackSearchExecutor = Executors.newFixedThreadPool(DETAIL_FALLBACK_MAX_SEARCH);
+        detailFallbackSearchExecutor = Executors.newFixedThreadPool(Math.min(DETAIL_FALLBACK_MAX_SEARCH, 8));
         detailFallbackBatchToken = detailFallbackToken + "_batch_" + (++detailFallbackBatchIndex);
         int batchEnd = Math.min(detailFallbackNextSourceIndex + DETAIL_FALLBACK_MAX_SEARCH, detailFallbackSourceOrder.size());
         while (detailFallbackNextSourceIndex < batchEnd) {
