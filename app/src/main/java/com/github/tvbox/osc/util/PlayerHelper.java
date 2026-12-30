@@ -2,11 +2,13 @@ package com.github.tvbox.osc.util;
 
 import android.app.Activity;
 import android.content.Context;
+import android.os.Build;
 
 import com.github.tvbox.osc.api.ApiConfig;
 import com.github.tvbox.osc.bean.IJKCode;
 import com.github.tvbox.osc.player.ExoMediaPlayerFactory;
 import com.github.tvbox.osc.player.IjkMediaPlayer;
+import com.github.tvbox.osc.player.MpvPlayer;
 import com.github.tvbox.osc.player.render.SurfaceRenderViewFactory;
 import com.github.tvbox.osc.player.thirdparty.Kodi;
 import com.github.tvbox.osc.player.thirdparty.MXPlayer;
@@ -71,6 +73,9 @@ public class PlayerHelper {
             }
         } else if (playerType == 2) {
             playerFactory = ExoMediaPlayerFactory.create();
+        } else if (playerType == 3 && isMpvSupported()) {
+            playerFactory = createMpvPlayerFactory();
+            renderType = 1;
         } else {
             playerFactory = ExoMediaPlayerFactory.create();
         }
@@ -117,10 +122,15 @@ public class PlayerHelper {
             }
         } else if (playType == 2) {
             playerFactory = ExoMediaPlayerFactory.create();
+        } else if (playType == 3 && isMpvSupported()) {
+            playerFactory = createMpvPlayerFactory();
         } else {
             playerFactory = ExoMediaPlayerFactory.create();
         }
         int renderType = Hawk.get(HawkConfig.PLAY_RENDER, 0);
+        if (playType == 3 && isMpvSupported()) {
+            renderType = 1;
+        }
         RenderViewFactory renderViewFactory = null;
         switch (renderType) {
             case 0:
@@ -135,6 +145,34 @@ public class PlayerHelper {
         videoView.setRenderViewFactory(renderViewFactory);
     }
 
+
+    private static PlayerFactory<MpvPlayer> createMpvPlayerFactory() {
+        return new PlayerFactory<MpvPlayer>() {
+            @Override
+            public MpvPlayer createPlayer(Context context) {
+                return new MpvPlayer(context);
+            }
+        };
+    }
+
+    private static Boolean mMpvSupported = null;
+
+    public static boolean isMpvSupported() {
+        if (mMpvSupported == null) {
+            boolean supported = false;
+            if (Build.VERSION.SDK_INT >= 26) {
+                try {
+                    System.loadLibrary("mpv");
+                    System.loadLibrary("mpvplayer");
+                    supported = true;
+                } catch (Throwable th) {
+                    th.printStackTrace();
+                }
+            }
+            mMpvSupported = supported;
+        }
+        return mMpvSupported;
+    }
 
     public static void init() {
         try {
@@ -168,6 +206,7 @@ public class PlayerHelper {
             HashMap<Integer, String> playersInfo = new HashMap<>();
             playersInfo.put(1, "IJK播放器");
             playersInfo.put(2, "EXO播放器");
+            playersInfo.put(3, "MPV播放器");
             playersInfo.put(10, "MX播放器");
             playersInfo.put(11, "Reex播放器");
             playersInfo.put(12, "Kodi播放器");
@@ -184,6 +223,7 @@ public class PlayerHelper {
             HashMap<Integer, Boolean> playersExist = new HashMap<>();
             playersExist.put(1, true);
             playersExist.put(2, true);
+            playersExist.put(3, isMpvSupported());
             playersExist.put(10, MXPlayer.getPackageInfo() != null);
             playersExist.put(11, ReexPlayer.getPackageInfo() != null);
             playersExist.put(12, Kodi.getPackageInfo() != null);
