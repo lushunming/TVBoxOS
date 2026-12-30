@@ -91,11 +91,7 @@ public class MpvPlayer extends AbstractPlayer {
         @Override
         public void eventProperty(String name, boolean value) {
             if ("pause".equals(name)) {
-                if (!value && mPrepared && !mCompleted) {
-                    mPlaying = true;
-                } else if (value) {
-                    mPlaying = false;
-                }
+                mPlaying = !value && !mCompleted;
             } else if ("paused-for-cache".equals(name)) {
                 if (value) {
                     if (!mBuffering) {
@@ -275,10 +271,13 @@ public class MpvPlayer extends AbstractPlayer {
                 boolean isLive = Hawk.get(HawkConfig.PLAYER_IS_LIVE, false);
                 if (isLive) {
                     MPVLib.setOptionString("cache", "no");
+                    MPVLib.setOptionString("demuxer-readahead-secs", "0");
                 } else {
-                    MPVLib.setOptionString("cache", "yes");
+                    MPVLib.setOptionString("cache", "auto");
+                    MPVLib.setOptionString("cache-initial", "0");
+                    MPVLib.setOptionString("cache-seek-min", "0");
                     MPVLib.setOptionString("demuxer-max-bytes", "64MiB");
-                    MPVLib.setOptionString("demuxer-readahead-secs", "15");
+                    MPVLib.setOptionString("demuxer-readahead-secs", "3");
                 }
                 MPVLib.addObserver(mEventObserver);
                 MPVLib.addLogObserver(mLogObserver);
@@ -492,6 +491,14 @@ public class MpvPlayer extends AbstractPlayer {
 
     @Override
     public boolean isPlaying() {
+        if (mReleased || !mInitialized) return false;
+        try {
+            Boolean paused = MPVLib.getPropertyBoolean("pause");
+            if (paused != null) {
+                mPlaying = !paused && !mCompleted;
+            }
+        } catch (Throwable ignored) {
+        }
         return mPlaying && !mReleased;
     }
 
@@ -549,11 +556,27 @@ public class MpvPlayer extends AbstractPlayer {
 
     @Override
     public long getCurrentPosition() {
+        if (mReleased || !mInitialized) return mPositionMs;
+        try {
+            Double pos = MPVLib.getPropertyDouble("time-pos");
+            if (pos != null && pos >= 0) {
+                mPositionMs = (long) (pos * 1000);
+            }
+        } catch (Throwable ignored) {
+        }
         return mPositionMs;
     }
 
     @Override
     public long getDuration() {
+        if (mReleased || !mInitialized) return mDurationMs;
+        try {
+            Double dur = MPVLib.getPropertyDouble("duration");
+            if (dur != null && dur > 0) {
+                mDurationMs = (long) (dur * 1000);
+            }
+        } catch (Throwable ignored) {
+        }
         return mDurationMs;
     }
 
