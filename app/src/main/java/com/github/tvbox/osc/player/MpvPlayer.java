@@ -5,6 +5,7 @@ import android.content.res.AssetFileDescriptor;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
+import android.graphics.Rect;
 import android.view.Surface;
 import android.view.SurfaceHolder;
 
@@ -57,6 +58,8 @@ public class MpvPlayer extends AbstractPlayer {
     private Surface mSurface;
     private SurfaceHolder mSurfaceHolder;
     private boolean mSurfaceAttached;
+    private int mSurfaceWidth;
+    private int mSurfaceHeight;
 
     private final MPVLib.EventObserver mEventObserver = new MPVLib.EventObserver() {
         @Override
@@ -292,6 +295,8 @@ public class MpvPlayer extends AbstractPlayer {
                 MPVLib.observeProperty("height", MPVLib.MPV_FORMAT_INT64);
                 if (mSurface != null && mSurface.isValid()) {
                     attachSurface(mSurface);
+                } else {
+                    updateSurfaceSize();
                 }
             } catch (Throwable th) {
                 th.printStackTrace();
@@ -326,6 +331,17 @@ public class MpvPlayer extends AbstractPlayer {
             mSurfaceAttached = true;
             MPVLib.setOptionString("force-window", "yes");
             MPVLib.setOptionString("vo", "gpu");
+            updateSurfaceSize();
+        } catch (Throwable th) {
+            th.printStackTrace();
+        }
+    }
+
+    private void updateSurfaceSize() {
+        if (mReleased || !mInitialized || !mSurfaceAttached) return;
+        if (mSurfaceWidth <= 0 || mSurfaceHeight <= 0) return;
+        try {
+            MPVLib.setPropertyString("android-surface-size", mSurfaceWidth + "x" + mSurfaceHeight);
         } catch (Throwable th) {
             th.printStackTrace();
         }
@@ -574,9 +590,21 @@ public class MpvPlayer extends AbstractPlayer {
         if (mReleased) return;
         mSurfaceHolder = holder;
         if (holder == null) {
+            mSurfaceWidth = 0;
+            mSurfaceHeight = 0;
             setSurface(null);
         } else {
+            try {
+                Rect frame = holder.getSurfaceFrame();
+                if (frame != null && frame.width() > 0 && frame.height() > 0) {
+                    mSurfaceWidth = frame.width();
+                    mSurfaceHeight = frame.height();
+                }
+            } catch (Throwable th) {
+                th.printStackTrace();
+            }
             setSurface(holder.getSurface());
+            updateSurfaceSize();
         }
     }
 
