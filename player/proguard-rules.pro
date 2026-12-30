@@ -19,3 +19,16 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# MPV JNI related classes and methods
+-keep class dev.jdtech.mpv.** { *; }
+-keepclassmembers class dev.jdtech.mpv.MPVLib {
+    public static native <methods>;
+}
+-keep interface dev.jdtech.mpv.MPVLib$EventObserver { *; }
+-keep interface dev.jdtech.mpv.MPVLib$LogObserver { *; }
+
+# Keep native methods
+-keepclasseswithmembernames class * {
+    native <methods>;
+}

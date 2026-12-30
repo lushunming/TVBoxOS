@@ -39,7 +39,15 @@ public class OkHttpStreamFetcher implements DataFetcher<InputStream>, Callback {
 
     @Override
     public void loadData(@NonNull Priority priority, @NonNull DataCallback<? super InputStream> callback) {
-        Request.Builder requestBuilder = new Request.Builder().url(url.toStringUrl());
+        String urlString = url.toStringUrl();
+        // 检查URL是否有效，如果不是http或https，直接返回失败
+        if (urlString == null || urlString.isEmpty() || 
+            (!urlString.startsWith("http://") && !urlString.startsWith("https://"))) {
+            callback.onLoadFailed(new IOException("Invalid URL: " + urlString));
+            return;
+        }
+        
+        Request.Builder requestBuilder = new Request.Builder().url(urlString);
         for (Map.Entry<String, String> headerEntry : url.getHeaders().entrySet()) {
             String key = headerEntry.getKey();
             String value = headerEntry.getValue();

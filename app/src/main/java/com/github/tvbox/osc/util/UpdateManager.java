@@ -36,6 +36,7 @@ public class UpdateManager {
      * 这些是公共反代，可能失效，失效时会自动落到下一个候选，不影响直连兜底。
      */
     private static final String[] GITHUB_PROXIES = {
+            "https://v4.gh-proxy.org/",
             "https://ghfast.top/",
             "https://gh-proxy.com/",
             "https://ghproxy.net/",

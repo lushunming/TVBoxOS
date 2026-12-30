@@ -206,6 +206,14 @@
 -keep class com.google.android.exoplayer2.** { *; }
 -dontwarn com.google.android.exoplayer2.**
 
+# MPV JNI related classes and methods
+-keep class dev.jdtech.mpv.** { *; }
+-keepclassmembers class dev.jdtech.mpv.MPVLib {
+    public static native <methods>;
+}
+-keep interface dev.jdtech.mpv.MPVLib$EventObserver { *; }
+-keep interface dev.jdtech.mpv.MPVLib$LogObserver { *; }
+
 # 实体类
 #-keep class com.github.tvbox.osc.bean.** { *; }
 #CardView
@@ -228,6 +236,12 @@
 # quickjs引擎
 #-keep class com.github.tvbox.quickjs.** {*;}
 -keep class com.whl.quickjs.** {*;}
+# 保护动态加载的JS API类
+-keep class com.github.catvod.js.** { *; }
+-keepclassmembers class com.github.catvod.js.** {
+    public <init>(com.whl.quickjs.wrapper.QuickJSContext);
+    public *;
+}
 # 支持影视的ali相关的jar
 -keep class com.google.gson.**{*;}
 # Zxing
